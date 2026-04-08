@@ -3,8 +3,10 @@ package handlers
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/gorilla/mux"
 
@@ -31,6 +33,7 @@ func (h *TaskHandler) Create(w http.ResponseWriter, r *http.Request) {
 		Title:       req.Title,
 		Description: req.Description,
 		Status:      req.Status,
+		Recurrence:  recurrenceDTOToDomain(req.Recurrence),
 	})
 	if err != nil {
 		writeUsecaseError(w, err)
@@ -73,6 +76,7 @@ func (h *TaskHandler) Update(w http.ResponseWriter, r *http.Request) {
 		Title:       req.Title,
 		Description: req.Description,
 		Status:      req.Status,
+		Recurrence:  recurrenceDTOToDomain(req.Recurrence),
 	})
 	if err != nil {
 		writeUsecaseError(w, err)
@@ -112,6 +116,53 @@ func (h *TaskHandler) List(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, response)
 }
 
+// GetOccurrences handles GET /api/v1/tasks/{id}/occurrences?from=YYYY-MM-DD&to=YYYY-MM-DD
+func (h *TaskHandler) GetOccurrences(w http.ResponseWriter, r *http.Request) {
+	id, err := getIDFromRequest(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+
+	fromStr := r.URL.Query().Get("from")
+	toStr := r.URL.Query().Get("to")
+
+	if fromStr == "" || toStr == "" {
+		writeError(w, http.StatusBadRequest, fmt.Errorf("query params 'from' and 'to' are required (YYYY-MM-DD)"))
+		return
+	}
+
+	from, err := time.Parse("2006-01-02", fromStr)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, fmt.Errorf("invalid 'from' date: expected YYYY-MM-DD"))
+		return
+	}
+
+	to, err := time.Parse("2006-01-02", toStr)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, fmt.Errorf("invalid 'to' date: expected YYYY-MM-DD"))
+		return
+	}
+
+	occurrences, err := h.usecase.GetOccurrences(r.Context(), id, from, to)
+	if err != nil {
+		writeUsecaseError(w, err)
+		return
+	}
+
+	dates := make([]string, 0, len(occurrences))
+	for _, t := range occurrences {
+		dates = append(dates, t.Format("2006-01-02"))
+	}
+
+	writeJSON(w, http.StatusOK, occurrencesDTO{
+		TaskID:      id,
+		From:        fromStr,
+		To:          toStr,
+		Occurrences: dates,
+	})
+}
+
 func getIDFromRequest(r *http.Request) (int64, error) {
 	rawID := mux.Vars(r)["id"]
 	if rawID == "" {
@@ -145,6 +196,8 @@ func writeUsecaseError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, taskdomain.ErrNotFound):
 		writeError(w, http.StatusNotFound, err)
+	case errors.Is(err, taskusecase.ErrNoRecurrence):
+		writeError(w, http.StatusUnprocessableEntity, err)
 	case errors.Is(err, taskusecase.ErrInvalidInput):
 		writeError(w, http.StatusBadRequest, err)
 	default:

@@ -20,23 +20,21 @@ func New(pool *pgxpool.Pool) *Repository {
 
 func (r *Repository) Create(ctx context.Context, task *taskdomain.Task) (*taskdomain.Task, error) {
 	const query = `
-		INSERT INTO tasks (title, description, status, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5)
-		RETURNING id, title, description, status, created_at, updated_at
+		INSERT INTO tasks (title, description, status, recurrence_rule, recurrence_dates, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)
+		RETURNING id, title, description, status, recurrence_rule, recurrence_dates, created_at, updated_at
 	`
 
-	row := r.pool.QueryRow(ctx, query, task.Title, task.Description, task.Status, task.CreatedAt, task.UpdatedAt)
-	created, err := scanTask(row)
-	if err != nil {
-		return nil, err
-	}
-
-	return created, nil
+	rule, dates := splitRecurrence(task.Recurrence)
+	row := r.pool.QueryRow(ctx, query,
+		task.Title, task.Description, task.Status, rule, dates, task.CreatedAt, task.UpdatedAt,
+	)
+	return scanTask(row)
 }
 
 func (r *Repository) GetByID(ctx context.Context, id int64) (*taskdomain.Task, error) {
 	const query = `
-		SELECT id, title, description, status, created_at, updated_at
+		SELECT id, title, description, status, recurrence_rule, recurrence_dates, created_at, updated_at
 		FROM tasks
 		WHERE id = $1
 	`
@@ -47,7 +45,6 @@ func (r *Repository) GetByID(ctx context.Context, id int64) (*taskdomain.Task, e
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, taskdomain.ErrNotFound
 		}
-
 		return nil, err
 	}
 
@@ -60,18 +57,22 @@ func (r *Repository) Update(ctx context.Context, task *taskdomain.Task) (*taskdo
 		SET title = $1,
 			description = $2,
 			status = $3,
-			updated_at = $4
-		WHERE id = $5
-		RETURNING id, title, description, status, created_at, updated_at
+			recurrence_rule = $4,
+			recurrence_dates = $5,
+			updated_at = $6
+		WHERE id = $7
+		RETURNING id, title, description, status, recurrence_rule, recurrence_dates, created_at, updated_at
 	`
 
-	row := r.pool.QueryRow(ctx, query, task.Title, task.Description, task.Status, task.UpdatedAt, task.ID)
+	rule, dates := splitRecurrence(task.Recurrence)
+	row := r.pool.QueryRow(ctx, query,
+		task.Title, task.Description, task.Status, rule, dates, task.UpdatedAt, task.ID,
+	)
 	updated, err := scanTask(row)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, taskdomain.ErrNotFound
 		}
-
 		return nil, err
 	}
 
@@ -95,7 +96,7 @@ func (r *Repository) Delete(ctx context.Context, id int64) error {
 
 func (r *Repository) List(ctx context.Context) ([]taskdomain.Task, error) {
 	const query = `
-		SELECT id, title, description, status, created_at, updated_at
+		SELECT id, title, description, status, recurrence_rule, recurrence_dates, created_at, updated_at
 		FROM tasks
 		ORDER BY id DESC
 	`
@@ -112,7 +113,6 @@ func (r *Repository) List(ctx context.Context) ([]taskdomain.Task, error) {
 		if err != nil {
 			return nil, err
 		}
-
 		tasks = append(tasks, *task)
 	}
 
@@ -131,6 +131,8 @@ func scanTask(scanner taskScanner) (*taskdomain.Task, error) {
 	var (
 		task   taskdomain.Task
 		status string
+		rule   *string
+		dates  []string
 	)
 
 	if err := scanner.Scan(
@@ -138,6 +140,8 @@ func scanTask(scanner taskScanner) (*taskdomain.Task, error) {
 		&task.Title,
 		&task.Description,
 		&status,
+		&rule,
+		&dates,
 		&task.CreatedAt,
 		&task.UpdatedAt,
 	); err != nil {
@@ -146,5 +150,25 @@ func scanTask(scanner taskScanner) (*taskdomain.Task, error) {
 
 	task.Status = taskdomain.Status(status)
 
+	if rule != nil || len(dates) > 0 {
+		task.Recurrence = &taskdomain.RecurrenceConfig{}
+		if rule != nil {
+			task.Recurrence.Rule = *rule
+		}
+		task.Recurrence.Dates = dates
+	}
+
 	return &task, nil
+}
+
+// splitRecurrence разбивает конфиг на два отдельных значения для БД.
+func splitRecurrence(r *taskdomain.RecurrenceConfig) (*string, []string) {
+	if r == nil {
+		return nil, nil
+	}
+	var rule *string
+	if r.Rule != "" {
+		rule = &r.Rule
+	}
+	return rule, r.Dates
 }

@@ -2,37 +2,40 @@
   "openapi": "3.0.3",
   "info": {
     "title": "Task Service API",
-    "version": "1.0.0",
-    "description": "CRUD API for tasks built with clean architecture."
+    "version": "1.1.0",
+    "description": "CRUD API for tasks. Supports recurrence via RRule (RFC 5545)."
   },
-  "servers": [
-    {
-      "url": "http://localhost:8080"
-    }
-  ],
-  "tags": [
-    {
-      "name": "Tasks",
-      "description": "Operations with tasks"
-    }
-  ],
+  "servers": [{ "url": "http://localhost:8080" }],
+  "tags": [{ "name": "Tasks", "description": "Operations with tasks" }],
   "paths": {
     "/api/v1/tasks": {
       "get": {
         "tags": ["Tasks"],
         "summary": "List tasks",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Number of tasks to return (default 50, max 100)",
+            "schema": { "type": "integer", "minimum": 1, "maximum": 100, "default": 50 }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "Number of tasks to skip",
+            "schema": { "type": "integer", "minimum": 0, "default": 0 }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Task list",
             "content": {
               "application/json": {
-                "schema": {
-                  "type": "array",
-                  "items": { "$ref": "#/components/schemas/Task" }
-                }
+                "schema": { "type": "array", "items": { "$ref": "#/components/schemas/Task" } }
               }
             }
-          }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" }
         }
       },
       "post": {
@@ -42,18 +45,36 @@
           "required": true,
           "content": {
             "application/json": {
-              "schema": { "$ref": "#/components/schemas/CreateTaskRequest" }
+              "schema": { "$ref": "#/components/schemas/TaskMutationRequest" },
+              "examples": {
+                "one_time": {
+                  "summary": "Разовая задача",
+                  "value": { "title": "Позвонить пациенту", "status": "new" }
+                },
+                "daily": {
+                  "summary": "Каждые 2 дня",
+                  "value": { "title": "Обход пациентов", "status": "new", "recurrence": { "rule": "FREQ=DAILY;INTERVAL=2" } }
+                },
+                "monthly": {
+                  "summary": "15-го каждого месяца",
+                  "value": { "title": "Сдача отчётности", "status": "new", "recurrence": { "rule": "FREQ=MONTHLY;BYMONTHDAY=15" } }
+                },
+                "weekly": {
+                  "summary": "По понедельникам и пятницам",
+                  "value": { "title": "Планёрка", "status": "new", "recurrence": { "rule": "FREQ=WEEKLY;BYDAY=MO,FR" } }
+                },
+                "dates": {
+                  "summary": "Конкретные даты",
+                  "value": { "title": "Конференция", "status": "new", "recurrence": { "dates": ["2026-05-01", "2026-09-15"] } }
+                }
+              }
             }
           }
         },
         "responses": {
           "201": {
-            "description": "Created task",
-            "content": {
-              "application/json": {
-                "schema": { "$ref": "#/components/schemas/Task" }
-              }
-            }
+            "description": "Created",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Task" } } }
           },
           "400": { "$ref": "#/components/responses/BadRequest" }
         }
@@ -63,22 +84,11 @@
       "get": {
         "tags": ["Tasks"],
         "summary": "Get task by ID",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": { "type": "integer", "format": "int64", "minimum": 1 }
-          }
-        ],
+        "parameters": [{ "$ref": "#/components/parameters/taskId" }],
         "responses": {
           "200": {
             "description": "Task",
-            "content": {
-              "application/json": {
-                "schema": { "$ref": "#/components/schemas/Task" }
-              }
-            }
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Task" } } }
           },
           "404": { "$ref": "#/components/responses/NotFound" }
         }
@@ -86,30 +96,17 @@
       "put": {
         "tags": ["Tasks"],
         "summary": "Update task",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": { "type": "integer", "format": "int64", "minimum": 1 }
-          }
-        ],
+        "parameters": [{ "$ref": "#/components/parameters/taskId" }],
         "requestBody": {
           "required": true,
           "content": {
-            "application/json": {
-              "schema": { "$ref": "#/components/schemas/UpdateTaskRequest" }
-            }
+            "application/json": { "schema": { "$ref": "#/components/schemas/TaskMutationRequest" } }
           }
         },
         "responses": {
           "200": {
-            "description": "Updated task",
-            "content": {
-              "application/json": {
-                "schema": { "$ref": "#/components/schemas/Task" }
-              }
-            }
+            "description": "Updated",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Task" } } }
           },
           "400": { "$ref": "#/components/responses/BadRequest" },
           "404": { "$ref": "#/components/responses/NotFound" }
@@ -118,110 +115,128 @@
       "delete": {
         "tags": ["Tasks"],
         "summary": "Delete task",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": { "type": "integer", "format": "int64", "minimum": 1 }
-          }
-        ],
+        "parameters": [{ "$ref": "#/components/parameters/taskId" }],
         "responses": {
           "204": { "description": "Deleted" },
           "404": { "$ref": "#/components/responses/NotFound" }
         }
       }
-    }
-  },
-  "components": {
-    "responses": {
-      "BadRequest": {
-        "description": "Bad request",
-        "content": {
-          "application/json": {
-            "schema": { "$ref": "#/components/schemas/Error" }
+    },
+    "/api/v1/tasks/{id}/occurrences": {
+      "get": {
+        "tags": ["Tasks"],
+        "summary": "Get occurrence dates",
+        "description": "Возвращает все даты в диапазоне [from, to], когда задача должна выполняться. 422 — если у задачи нет периодичности.",
+        "parameters": [
+          { "$ref": "#/components/parameters/taskId" },
+          {
+            "name": "from",
+            "in": "query",
+            "required": true,
+            "description": "Начало диапазона включительно (YYYY-MM-DD)",
+            "schema": { "type": "string", "format": "date", "example": "2026-05-01" }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": true,
+            "description": "Конец диапазона включительно (YYYY-MM-DD)",
+            "schema": { "type": "string", "format": "date", "example": "2026-05-31" }
           }
-        }
-      },
-      "NotFound": {
-        "description": "Resource not found",
-        "content": {
-          "application/json": {
-            "schema": { "$ref": "#/components/schemas/Error" }
+        ],
+        "responses": {
+          "200": {
+            "description": "Occurrence dates",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/OccurrencesResponse" }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "422": {
+            "description": "У задачи нет настроек периодичности",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
           }
         }
       }
+    }
+  },
+  "components": {
+    "parameters": {
+      "taskId": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "schema": { "type": "integer", "format": "int64", "minimum": 1 }
+      }
+    },
+    "responses": {
+      "BadRequest": {
+        "description": "Bad request",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+      },
+      "NotFound": {
+        "description": "Not found",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+      }
     },
     "schemas": {
-      "CreateTaskRequest": {
+      "RecurrenceConfig": {
         "type": "object",
-        "required": ["title"],
         "properties": {
-          "title": {
+          "rule": {
             "type": "string",
-            "example": "Prepare release"
+            "description": "RRule строка по RFC 5545. DTSTART задаётся автоматически из даты создания задачи. Поддерживаются алиасы: EVEN_DAYS (чётные числа месяца), ODD_DAYS (нечётные числа месяца).",
+            "example": "FREQ=DAILY;INTERVAL=2"
           },
-          "description": {
-            "type": "string",
-            "example": "Collect release notes and check migrations"
-          },
-          "status": {
-            "type": "string",
-            "enum": ["new", "in_progress", "done"],
-            "example": "new"
+          "dates": {
+            "type": "array",
+            "items": { "type": "string", "format": "date" },
+            "description": "Конкретные даты (YYYY-MM-DD). Можно совмещать с rule.",
+            "example": ["2026-05-01", "2026-09-15"]
           }
         }
       },
-      "UpdateTaskRequest": {
+      "TaskMutationRequest": {
         "type": "object",
-        "required": ["title", "status"],
+        "required": ["title"],
         "properties": {
-          "title": {
-            "type": "string",
-            "example": "Prepare release"
-          },
-          "description": {
-            "type": "string",
-            "example": "Collect release notes and check migrations"
-          },
-          "status": {
-            "type": "string",
-            "enum": ["new", "in_progress", "done"],
-            "example": "in_progress"
-          }
+          "title": { "type": "string", "example": "Обход пациентов" },
+          "description": { "type": "string", "example": "Ежедневный обход" },
+          "status": { "type": "string", "enum": ["new", "in_progress", "done"], "example": "new" },
+          "recurrence": { "$ref": "#/components/schemas/RecurrenceConfig" }
         }
       },
       "Task": {
         "type": "object",
         "properties": {
           "id": { "type": "integer", "format": "int64", "example": 1 },
-          "title": { "type": "string", "example": "Prepare release" },
-          "description": {
-            "type": "string",
-            "example": "Collect release notes and check migrations"
-          },
-          "status": {
-            "type": "string",
-            "enum": ["new", "in_progress", "done"],
-            "example": "new"
-          },
-          "created_at": {
-            "type": "string",
-            "format": "date-time",
-            "example": "2026-03-24T00:00:00Z"
-          },
-          "updated_at": {
-            "type": "string",
-            "format": "date-time",
-            "example": "2026-03-24T00:00:00Z"
+          "title": { "type": "string", "example": "Обход пациентов" },
+          "description": { "type": "string", "example": "Ежедневный обход" },
+          "status": { "type": "string", "enum": ["new", "in_progress", "done"], "example": "new" },
+          "recurrence": { "$ref": "#/components/schemas/RecurrenceConfig" },
+          "created_at": { "type": "string", "format": "date-time" },
+          "updated_at": { "type": "string", "format": "date-time" }
+        }
+      },
+      "OccurrencesResponse": {
+        "type": "object",
+        "properties": {
+          "task_id": { "type": "integer", "format": "int64", "example": 1 },
+          "from": { "type": "string", "format": "date", "example": "2026-05-01" },
+          "to": { "type": "string", "format": "date", "example": "2026-05-31" },
+          "occurrences": {
+            "type": "array",
+            "items": { "type": "string", "format": "date" },
+            "example": ["2026-05-07", "2026-05-14", "2026-05-21", "2026-05-28"]
           }
         }
       },
       "Error": {
         "type": "object",
-        "properties": {
-          "error": { "type": "string", "example": "task not found" }
-        }
+        "properties": { "error": { "type": "string", "example": "task not found" } }
       }
     }
   }
